@@ -6764,6 +6764,19 @@ filecheck() {
 	return
 }
 
+writeVerify(file) {
+/*	Verify that file exists
+	Be careful with DRIP folders that may sweep immediately
+*/
+	loop 10 {
+		if FileExist(file) {
+			return true
+		}
+		sleep 500
+	}
+	return false
+}
+
 readIni(section) {
 /*	Reads a set of variables
 	[section]					==	 		var1 := res1, var2 := res2
