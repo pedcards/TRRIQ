@@ -3442,7 +3442,7 @@ makePreventiceORM() {
 		}
 		if writeVerify(".\tempfiles\" fileNm) {
 			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out . fileNm
-			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out "..\" fileNm
+			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out "..\Pending\" fileNm
 			eventlog("Preventice ORM saved to tempfiles.")			
 		}
 		if writeVerify(path.PrevHL7out . fileNm) {
