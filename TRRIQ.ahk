@@ -3449,6 +3449,7 @@ makePreventiceORM() {
 			success := true
 			break
 		}
+		eventlog("makePreventiceORM missed " A_Index)
 	}
 	if (success=true) {
 		eventlog("Preventice registration completed: " fileNm)
