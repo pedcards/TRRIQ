@@ -3436,10 +3436,19 @@ makePreventiceORM() {
 		, 5:ptDem.MonDuration })
 	
 	fileNm := ptDem.nameL "_" ptDem.nameF "_" ptDem.mrn "-" hl7time ".txt"
-	FileAppend, % hl7Out.msg, % ".\tempfiles\" fileNm
-	FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out . fileNm
-	eventlog("Preventice registration completed: " fileNm)
-	MsgBox, 262208, Preventice registration, Successful device registration!
+	loop 3 {
+		if !FileExist(".\tempfiles\" fileNm) {
+			FileAppend, % hl7Out.msg, % ".\tempfiles\" fileNm
+		}
+		if writeVerify(".\tempfiles\" fileNm) {
+			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out . fileNm
+			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out "..\" fileNm
+			eventlog("Preventice ORM saved to tempfiles.")			
+		}
+		if writeVerify(path.PrevHL7out . fileNm) {
+			break
+		}
+	}
 	return
 }
 
