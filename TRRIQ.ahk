@@ -1572,7 +1572,7 @@ readPrevTxt() {
 			- Enrollments (if not taken from PSR_v2)
 			- Inventory
 */
-	global wq, psr
+	global wq, psr, path
 	
 	Progress,,% " ",Updating Preventice data
 
@@ -1580,7 +1580,6 @@ readPrevTxt() {
 	psrDT := psrdate.YMDHMS
 	psrlastDT := wq.selectSingleNode("/root/pending").getAttribute("update")
 	
-	psrDT := A_Now
 	if (psrDT>psrlastDT) {																; check if psrDT more recent
 		Progress,, Reading registration updates...
 		dets := psr.selectNodes("//Details_Collection/Details")
@@ -1593,7 +1592,30 @@ readPrevTxt() {
 		}
 		wq.selectSingleNode("/root/pending").setAttribute("update",psrDT)				; set pending[@update] attr
 		eventlog("Patient Status Report " psrDT " updated.")
-			x := "DARBOE_STEVE_1130320-20250523170121.txt"
+
+		Loop, Files, % path.PrevHL7out "..\Pending\*", F
+		{
+			x := A_LoopFileName
+			RegExMatch(x,"O)(.*?)_(.*?)_(\d+)-(\d+)",pat)								; (last)_(first)_(MRN)-(date)
+				xName := pat.Value(1)
+				xMRN := pat.Value(3)
+				xDate := pat.Value(4)
+			
+			if (dateDiff(xDate,A_Now) < 3) {
+				Continue
+			}
+			xNode := psr.selectSingleNode("//Details"
+						. "[@PatientLastName='" xName "']"
+						. "[@MRN1='" xMRN "']")
+			if IsObject(xNode) {														; Matches PSR, move to tempfiles
+				FileMove, % A_LoopFileLongPath, .\tempfiles, 1
+			} else {																	; Rename fileDT, recopy to PrevHL7out
+				newDT := RegExReplace(A_LoopFileLongPath,"-(\d+).txt","-" A_Now ".txt")
+				FileMove, % A_LoopFileLongPath, % newDT
+				FileCopy, % newDT, % path.PrevHL7out
+				eventlog(x " not in PSR, recopied to PrevHL7out.")
+			}
+		}
 	}
 
 	filenm := ".\files\prev.txt"
