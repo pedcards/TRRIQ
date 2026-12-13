@@ -1580,6 +1580,7 @@ readPrevTxt() {
 	psrDT := psrdate.YMDHMS
 	psrlastDT := wq.selectSingleNode("/root/pending").getAttribute("update")
 	
+	psrDT := A_Now
 	if (psrDT>psrlastDT) {																; check if psrDT more recent
 		Progress,, Reading registration updates...
 		dets := psr.selectNodes("//Details_Collection/Details")
@@ -1592,6 +1593,7 @@ readPrevTxt() {
 		}
 		wq.selectSingleNode("/root/pending").setAttribute("update",psrDT)				; set pending[@update] attr
 		eventlog("Patient Status Report " psrDT " updated.")
+			x := "DARBOE_STEVE_1130320-20250523170121.txt"
 	}
 
 	filenm := ".\files\prev.txt"
