@@ -1572,7 +1572,7 @@ readPrevTxt() {
 			- Enrollments (if not taken from PSR_v2)
 			- Inventory
 */
-	global wq, psr
+	global wq, psr, path
 	
 	Progress,,% " ",Updating Preventice data
 
@@ -1593,7 +1593,29 @@ readPrevTxt() {
 		wq.selectSingleNode("/root/pending").setAttribute("update",psrDT)				; set pending[@update] attr
 		eventlog("Patient Status Report " psrDT " updated.")
 
-		lateReportNotify()
+		Loop, Files, % path.PrevHL7out "..\Pending\*", F
+		{
+			x := A_LoopFileName
+			RegExMatch(x,"O)(.*?)_(.*?)_(\d+)-(\d+)",pat)								; (last)_(first)_(MRN)-(date)
+				xName := pat.Value(1)
+				xMRN := pat.Value(3)
+				xDate := pat.Value(4)
+			
+			if (dateDiff(xDate,A_Now) < 3) {
+				Continue
+			}
+			xNode := psr.selectSingleNode("//Details"
+						. "[@PatientLastName='" xName "']"
+						. "[@MRN1='" xMRN "']")
+			if IsObject(xNode) {														; Matches PSR, move to tempfiles
+				FileMove, % A_LoopFileLongPath, .\tempfiles, 1
+			} else {																	; Rename fileDT, recopy to PrevHL7out
+				newDT := RegExReplace(A_LoopFileLongPath,"-(\d+).txt","-" A_Now ".txt")
+				FileMove, % A_LoopFileLongPath, % newDT
+				FileCopy, % newDT, % path.PrevHL7out
+				eventlog(x " not in PSR, recopied to PrevHL7out.")
+			}
+		}
 	}
 
 	filenm := ".\files\prev.txt"
@@ -1913,33 +1935,6 @@ parsePrevDev(txt) {
 	return
 }
 
-lateReportNotify() {
-/*	Scan Epic\RawHL7 files
-	Get uid from filename
-	Get process date and reading EP from <done> 
-	Else can read process date from MSH_6 and EP from OBR_28
-	Beginning day 3 send reminder email
-*/
-	global path, wq, epList
-
-	Loop, files, % path.EpicHL7out "*.hl7"
-	{
-		uid := strX(A_LoopFileName,"@",0,1,".hl7",1,4)
-		e0 := wq.selectSingleNode("/root/done/enroll[@id=""" uid """]/done")
-		if (abs(dateDiff(e0.text)) > 2) {
-			read := e0.getAttribute("read")
-			epStr := epList[read]
-			name := ParseName(epStr).init
-			if !InStr(thisrun, name) {
-				thisrun .= name "|"
-				tmp := httpComm("late&to=" name)
-				eventlog("Notification email " tmp " to " name)
-			}
-		}
-	}
-	Return
-}
-
 makeUID() {
 	global wq
 	
@@ -2018,7 +2013,7 @@ readWQlv:
 	pt := Object()
 	chk := Object()
 	matchProv := Object()
-	fileOut := fileOut1 := fileOut2 := ""
+	fileOut := ""
 	summBl := summ := ""
 	fullDisc := ""
 	monType := ""
@@ -3095,7 +3090,13 @@ findBGMenroll(serNum,dt) {
 
 HolterConnect(phase="") 
 {
-	global wq, ptDem, fetchQuit, user, isDevt
+	global wq, ptDem, fetchQuit, user, isDevt, wksVM
+
+	if (A_ComputerName ~= wksVM) {
+		eventlog("Trying to launch Holter Connect from " A_ComputerName " (" wksVM ").")
+		MsgBox 0x40010, Holter Connect, Cannot launch HOLTER CONNECT`nfrom Citrix menu.`n`nNeed to run from PC shortcut.
+		Return
+	} 
 
 	MsgBox 0x21, Holter Connect, Launch HOLTER CONNECT`nto import/upload Holter?
 	IfMsgBox OK, {
@@ -3459,10 +3460,27 @@ makePreventiceORM() {
 		, 5:ptDem.MonDuration })
 	
 	fileNm := ptDem.nameL "_" ptDem.nameF "_" ptDem.mrn "-" hl7time ".txt"
-	FileAppend, % hl7Out.msg, % ".\tempfiles\" fileNm
-	FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out . fileNm
-	eventlog("Preventice registration completed: " fileNm)
-	MsgBox, 262208, Preventice registration, Successful device registration!
+	loop 3 {
+		if !FileExist(".\tempfiles\" fileNm) {
+			FileAppend, % hl7Out.msg, % ".\tempfiles\" fileNm
+		}
+		if writeVerify(".\tempfiles\" fileNm) {
+			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out . fileNm
+			FileCopy, % ".\tempfiles\" fileNm , % path.PrevHL7out "..\Pending\" fileNm
+			eventlog("Preventice ORM saved to tempfiles.")			
+		}
+		if writeVerify(path.PrevHL7out . fileNm) {
+			success := true
+			break
+		}
+		eventlog("makePreventiceORM missed " A_Index)
+	}
+	if (success=true) {
+		eventlog("Preventice registration completed: " fileNm)
+		MsgBox, 262208, Preventice registration, Successful device registration!
+	} else {
+		eventlog("Preventice registration failed: " fileNm)
+	}
 	return
 }
 
@@ -3948,7 +3966,7 @@ ProcessHl7PDF:
 		return
 	}
 	
-	RunWait, .\files\pdftotext.exe -l 2 "%fileIn%" "%filenam%.txt",,min					; convert PDF pages 1-2 with no tabular structure
+	RunWait, .\files\pdftotext.exe -l 10 "%fileIn%" "%filenam%.txt",,min				; convert PDF 10 pages with no tabular structure
 	FileRead, newtxt, %filenam%.txt														; load into newtxt
 	FileDelete, %filenam%.txt
 	StringReplace, newtxt, newtxt, `r`n`r`n, `r`n, All									; remove double CRLF
@@ -3956,6 +3974,7 @@ ProcessHl7PDF:
 	FileMove %filenam%.txt, .\tempfiles\*, 1											; move a copy into tempfiles for troubleshooting
 	FileAppend % fldval.hl7string, %filenam%_hl7.txt									; create a copy of hl7 file
 	FileMove %filenam%_hl7.txt, .\tempfiles\*, 1										; move into tempfiles for troubleshooting
+	fldval.newtxt := newtxt
 	
 	progress, off
 	type := fldval["OBR_TestCode"]														; study report type in OBR_testcode field
@@ -3978,9 +3997,7 @@ ProcessPDF:
 {
 /*	This main loop accepts a %fileIn% filename,
  *	determines the filetype based on header contents,
- *	concatenates the CSV strings of header (fileOut1) and values (fileOut2)
- *	into a single file (fileOut),
- *	move around the temp, CSV, and PDF files.
+ *	move around the temp, and PDF files.
  */
 	RunWait, .\files\pdftotext.exe -l 2 -table -fixed 3 "%fileIn%" "%filenam%.txt",,min			; convert PDF pages 1-2 to txt file
 	newTxt:=""																			; clear the full txt variable
@@ -4050,6 +4067,7 @@ outputfiles:
 	*/
 	progress, 60, Copy PDF to HolterPDF and Archive
 	FileCopy, % fileIn, % path.holterPDF "Archive\" filenameOut ".pdf", 1					; Copy the original PDF to holterDir Archive
+	FileCopy, % fileHIM, % path.holterPDF filenameOut "-short.pdf", 1						; Copy the shortened PDF, if it exists 
 	FileDelete, %fileIn%																	; Need to use Copy+Delete because if file opened
 	FileDelete, %fileIn%-sh.pdf																;	was never completing filemove
 	FileMove, % path.PrevHL7in "processing\" fileNam ".hl7", .\tempfiles\%fileNam%.hl7
@@ -4367,9 +4385,8 @@ return
 fieldsToCSV() {
 /*	tabs = tab-delim string
 	"hrd-Total_beats(0)" -> fldval["hrd-Total_beats"] (default 0 if null)
-	Regenerates new fileOut
 */
-	global fldval, fileOut1, fileOut2, monType
+	global fldval, monType
 	
 	if (monType~="PR|HOL|Zio|Mini|BGM") {
 		tabs := "dem-Name_L	dem-Name_F	dem-Name_M	dem-MRN	dem-DOB	dem-Sex(NA)	dem-Site	dem-Billing	dem-Device_SN	dem-VOID1	"
@@ -4386,8 +4403,6 @@ fieldsToCSV() {
 			. "dem-Test_date	dem-Test_end	dem-VOID	dem-Billing	"
 			. "counts-Critical(0)	counts-Total(0)	counts-Serious(0)	counts-Manual(0)	counts-Stable(0)	counts-Auto(0)"
 	}
-	fileOut1 := ""
-	fileOut2 := ""
 	loop, parse, tabs, `t
 	{
 		x := A_LoopField																; PRE-LAB(default val)
@@ -4397,7 +4412,7 @@ fieldsToCSV() {
 		def := strX(x,"(",1,1,")",1,1)													; default value
 		val := fldval[fld]																; value in fldval[pre-lab]
 		res := (val = "") ? def : val													; result is value if exists, else default
-		formatfield(pre,lab,res)														; sends formatted results, i.e. recreates fresh fileOut
+		formatfield(pre,lab,res)														; sends formatted results
 	}
 	eventlog("Fields mapping complete.")
 	
@@ -4574,6 +4589,7 @@ BuildRTF() {
 	row := "\E\row "
 	; slist := "26295"																	; TST
 	slist := "49539"																	; PROD
+	elist := "49587"																	; Event
 
 	if (monType~="PR|HOL|Zio|Mini|BGM") {
 		rtf := "{\E\rtf1\E\ansi\E\deff0\E\nouicompat{\E\fonttbl{\E\f0\E\fnil\E\fcharset0 Segoe UI;}}\E\viewkind4\E\uc1 "
@@ -4609,9 +4625,9 @@ BuildRTF() {
 			. "\E\ul Ventricular Beats\E\ul0" cell . "\E\ul Supraventricular Beats\E\ul0" cell row
 		. "\E\trowd\E\cellx2000\E\cellx4000\E\cellx6000\E\cellx8000 "
 			. "Total VE Beats" cell . rtfVal("ve-Total") 
-				. (rtfVal("ve-Total")>0 ? " (" Round(rtfVal("ve-Total")/rtfVal("hrd-Total_beats"),2) "%)" : "") cell
+				. (rtfVal("ve-Total")>0 ? " (" Round(100*rtfVal("ve-Total")/rtfVal("hrd-Total_beats"),2) "%)" : "") cell
 			. "Total SVE Beats" cell . rtfVal("sve-Total") 
-				. (rtfVal("sve-Total")>0 ? " (" Round(rtfVal("sve-Total")/rtfVal("hrd-Total_beats"),2) "%)" : "") cell row
+				. (rtfVal("sve-Total")>0 ? " (" Round(100*rtfVal("sve-Total")/rtfVal("hrd-Total_beats"),2) "%)" : "") cell row
 		. "\E\trowd\E\cellx2000\E\cellx4000\E\cellx6000\E\cellx8000 "
 			. "Vent Runs" cell . rtfVal("ve-Runs") cell
 			. "Total SVE Runs" cell . rtfVal("sve-Runs") cell row
@@ -4657,7 +4673,7 @@ BuildRTF() {
 		. "Manual: " fldval["counts-Manual"] par
 		. par
 		. "\E\b EVENT RECORDER INTERPRETATION\E\b0" par
-		. "***" par
+		. "\E\{** PENDING **:" elist "\E\}" par
 		. par
 		. " }"
 	}
@@ -4742,11 +4758,9 @@ findFullPdf(wqid:="") {
 		
 		;---Skip any PDFs that have already been processed or are in the middle of being processed
 		if (fname~="i)-short\.pdf") {
-			RegExMatch(fname,"Oi)^\d+\s(.*?)\s([\d-]+)-short.pdf$",x)
-			fnam := path.AccessHL7out "..\ArchiveHL7\*" x.value(1) "_" ParseDate(x.value(2)).YMD "*"
-			if FileExist(fnam) {
+			FileGetTime, d1 , % fileIn
+			if (dateDiff(d1,A_Now)>7) {													; remove older -short files
 				FileDelete, % fileIn
-				eventlog("Report signed. Removed leftover " fName )
 			}
 			continue
 		}
@@ -5135,6 +5149,7 @@ Holter_BGM_SL_HL7:
 	formatField("hrd","Analyzed_Time",a_time.DD "d " a_time.HH "h " a_time.MM "m")
 	fldval["dem-Analysis_time"] := strQ(fldval["Analyzed_Data"], parsedate("###").DHM
 									, fldval["hrd-Analyzed_Time"])
+	fldval["sve-LongRR"] := strQ(strX(fldval.newtxt,"Longest R-R (",0,13,")",1,1),"###","0")
 
 	gosub checkProc																		; check validity of PDF, make demographics valid if not
 	if (fetchQuit=true) {
@@ -5174,6 +5189,7 @@ Holter_BGM_EL_HL7:
 	formatField("hrd","Analyzed_Time",a_time.DD "d " a_time.HH "h " a_time.MM "m")
 	fldval["dem-Analysis_time"] := strQ(fldval["Analyzed_Data"], parsedate("###").DHM
 									, fldval["hrd-Analyzed_Time"])
+	fldval["sve-LongRR"] := strQ(strX(fldval.newtxt,"Longest R-R (",0,13,")",1,1),"###","0")
 
 	gosub checkProc																		; check validity of PDF, make demographics valid if not
 	if (fetchQuit=true) {
@@ -5818,7 +5834,7 @@ scanParams(txt,blk,pre:="par",rx:="") {
 		labels         	values
 		SVE Count:      39,807
 		Couplets:       1,432
-	Send result to fldval and to fileout
+	Send result to fldval
 */
 	global fields, labels, fldval
 	colstr = (?<=(\s{2}))(\>\s*)?[^\s].*?(?=(\s{2}))
@@ -5969,7 +5985,6 @@ stRegX(h,BS="",BO=1,BT=0, ES="",ET=0, ByRef N="") {
 formatField(pre, lab, txt) {
 /*	Last second formatting of values
 	Generic, and per report type
-	Send result to fileOut strings
 */
 	global monType, Docs, ptDem, fldval
 
@@ -6145,13 +6160,8 @@ formatField(pre, lab, txt) {
 }
 
 fieldColAdd(pre,lab,txt) {
-	global fileOut1, fileOut2, fldVal
+	global fldVal
 	pre := (pre="") ? "" : pre "-"
-	if InStr(fileOut1,"""" pre lab """") {
-		return
-	}
-	fileOut1 .= """" pre lab ""","
-	fileOut2 .= """" txt ""","
 	fldVal[pre lab] := txt
 	return
 }
@@ -6793,6 +6803,19 @@ filecheck() {
 		progress off
 	} 
 	return
+}
+
+writeVerify(file) {
+/*	Verify that file exists
+	Be careful with DRIP folders that may sweep immediately
+*/
+	loop 10 {
+		if FileExist(file) {
+			return true
+		}
+		sleep 500
+	}
+	return false
 }
 
 readIni(section) {
